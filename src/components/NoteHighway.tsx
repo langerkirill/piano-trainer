@@ -3,246 +3,24 @@ import { useGameStore } from '../store/gameStore'
 import type { NoteState } from '../types'
 import {
   getStaffY,
-  getLedgerLines,
   getNoteDuration,
-  shouldStemUp,
-  needsAccidental,
-  getKeySigPositions,
   selectClef,
+  selectClefForHand,
   getKeyName,
   type Clef,
-  type NoteDuration,
 } from '../engine/staffNotation'
+import {
+  HALF_LINE_SPACE,
+  CLEF_AREA_WIDTH,
+  drawStaffLines,
+  drawClef,
+  drawKeySig,
+  drawFullNote,
+} from '../engine/staffRenderer'
 
 const HIT_LINE_X_RATIO = 0.15
 const PIXELS_PER_SECOND = 200
-const LINE_SPACE = 14
-const HALF_LINE_SPACE = LINE_SPACE / 2
 const STAFF_TOP_MARGIN = 50
-const NOTEHEAD_RX = 6
-const NOTEHEAD_RY = 4.5
-const STEM_LENGTH = 30
-const CLEF_AREA_WIDTH = 45
-
-function drawStaffLines(
-  ctx: CanvasRenderingContext2D,
-  x: number,
-  width: number,
-  bottomY: number,
-  halfSpace: number
-) {
-  ctx.strokeStyle = 'rgba(255,255,255,0.18)'
-  ctx.lineWidth = 1
-  for (let i = 0; i < 5; i++) {
-    const y = bottomY - i * 2 * halfSpace
-    ctx.beginPath()
-    ctx.moveTo(x, y)
-    ctx.lineTo(width, y)
-    ctx.stroke()
-  }
-}
-
-function drawClef(
-  ctx: CanvasRenderingContext2D,
-  clef: Clef,
-  x: number,
-  staffBottomY: number,
-  halfSpace: number
-) {
-  ctx.save()
-  ctx.fillStyle = 'rgba(255,255,255,0.5)'
-  if (clef === 'treble') {
-    ctx.font = `${halfSpace * 16}px serif`
-    ctx.textBaseline = 'middle'
-    const middleY = staffBottomY - 4 * halfSpace
-    ctx.fillText('\u{1D11E}', x, middleY + halfSpace * 1.5)
-  } else {
-    ctx.font = `${halfSpace * 8}px serif`
-    ctx.textBaseline = 'middle'
-    const line4Y = staffBottomY - 6 * halfSpace
-    ctx.fillText('\u{1D122}', x, line4Y + halfSpace * 1.5)
-  }
-  ctx.restore()
-}
-
-function drawKeySig(
-  ctx: CanvasRenderingContext2D,
-  keySig: number,
-  clef: Clef,
-  startX: number,
-  staffBottomY: number,
-  halfSpace: number
-) {
-  if (keySig === 0) return
-  const positions = getKeySigPositions(keySig, clef, staffBottomY, halfSpace)
-  ctx.save()
-  ctx.fillStyle = 'rgba(255,255,255,0.4)'
-  ctx.font = `${halfSpace * 3}px serif`
-  ctx.textAlign = 'center'
-  ctx.textBaseline = 'middle'
-  for (const pos of positions) {
-    ctx.fillText(pos.symbol, startX + pos.x, pos.y)
-  }
-  ctx.restore()
-}
-
-function drawNotehead(
-  ctx: CanvasRenderingContext2D,
-  x: number,
-  y: number,
-  duration: NoteDuration,
-  color: string,
-  glow: boolean
-) {
-  ctx.save()
-  ctx.translate(x, y)
-  ctx.rotate(-0.26)
-
-  if (glow) {
-    ctx.shadowBlur = 14
-    ctx.shadowColor = color
-  }
-
-  const filled = duration !== 'whole' && duration !== 'half'
-
-  ctx.beginPath()
-  ctx.ellipse(0, 0, NOTEHEAD_RX, NOTEHEAD_RY, 0, 0, Math.PI * 2)
-
-  if (filled) {
-    ctx.fillStyle = color
-    ctx.fill()
-  } else {
-    ctx.strokeStyle = color
-    ctx.lineWidth = 1.8
-    ctx.stroke()
-  }
-
-  ctx.shadowBlur = 0
-  ctx.restore()
-}
-
-function drawStem(
-  ctx: CanvasRenderingContext2D,
-  x: number,
-  y: number,
-  stemUp: boolean,
-  color: string
-) {
-  ctx.save()
-  ctx.strokeStyle = color
-  ctx.lineWidth = 1.5
-  const stemX = stemUp ? x + NOTEHEAD_RX - 1 : x - NOTEHEAD_RX + 1
-  const stemEndY = stemUp ? y - STEM_LENGTH : y + STEM_LENGTH
-  ctx.beginPath()
-  ctx.moveTo(stemX, y)
-  ctx.lineTo(stemX, stemEndY)
-  ctx.stroke()
-  ctx.restore()
-}
-
-function drawFlags(
-  ctx: CanvasRenderingContext2D,
-  x: number,
-  y: number,
-  stemUp: boolean,
-  flagCount: number,
-  color: string
-) {
-  ctx.save()
-  ctx.strokeStyle = color
-  ctx.lineWidth = 1.5
-  const stemX = stemUp ? x + NOTEHEAD_RX - 1 : x - NOTEHEAD_RX + 1
-  const stemEndY = stemUp ? y - STEM_LENGTH : y + STEM_LENGTH
-  const dir = stemUp ? 1 : -1
-
-  for (let i = 0; i < flagCount; i++) {
-    const flagY = stemEndY + i * 6 * dir
-    ctx.beginPath()
-    ctx.moveTo(stemX, flagY)
-    ctx.quadraticCurveTo(
-      stemX + 10,
-      flagY + 8 * dir,
-      stemX + 6,
-      flagY + 16 * dir
-    )
-    ctx.stroke()
-  }
-  ctx.restore()
-}
-
-function drawLedgerLines(
-  ctx: CanvasRenderingContext2D,
-  x: number,
-  lineYs: number[],
-  color: string
-) {
-  ctx.save()
-  ctx.strokeStyle = color
-  ctx.lineWidth = 1
-  const halfWidth = NOTEHEAD_RX + 4
-  for (const ly of lineYs) {
-    ctx.beginPath()
-    ctx.moveTo(x - halfWidth, ly)
-    ctx.lineTo(x + halfWidth, ly)
-    ctx.stroke()
-  }
-  ctx.restore()
-}
-
-function drawAccidental(
-  ctx: CanvasRenderingContext2D,
-  x: number,
-  y: number,
-  type: 'sharp' | 'flat' | 'natural',
-  color: string
-) {
-  ctx.save()
-  ctx.fillStyle = color
-  ctx.font = '13px serif'
-  ctx.textAlign = 'right'
-  ctx.textBaseline = 'middle'
-  const symbol =
-    type === 'sharp' ? '\u266F' : type === 'flat' ? '\u266D' : '\u266E'
-  ctx.fillText(symbol, x - NOTEHEAD_RX - 3, y)
-  ctx.restore()
-}
-
-function drawFullNote(
-  ctx: CanvasRenderingContext2D,
-  x: number,
-  y: number,
-  midi: number,
-  duration: NoteDuration,
-  clef: Clef,
-  color: string,
-  glow: boolean,
-  keySig: number,
-  staffBottomY: number,
-  halfSpace: number
-) {
-  const ledgerYs = getLedgerLines(midi, clef, staffBottomY, halfSpace)
-  if (ledgerYs.length > 0) {
-    drawLedgerLines(ctx, x, ledgerYs, 'rgba(255,255,255,0.25)')
-  }
-
-  const acc = needsAccidental(midi, keySig)
-  if (acc.show) {
-    drawAccidental(ctx, x, y, acc.type, color)
-  }
-
-  drawNotehead(ctx, x, y, duration, color, glow)
-
-  if (duration !== 'whole') {
-    const stemUp = shouldStemUp(midi, clef)
-    drawStem(ctx, x, y, stemUp, color)
-
-    const flagCount =
-      duration === 'eighth' ? 1 : duration === 'sixteenth' ? 2 : 0
-    if (flagCount > 0) {
-      drawFlags(ctx, x, y, stemUp, flagCount, color)
-    }
-  }
-}
 
 function drawHitZone(
   ctx: CanvasRenderingContext2D,
@@ -296,14 +74,15 @@ function drawBeatLines(
   hitLineX: number,
   width: number,
   height: number,
-  beatsPerBar: number
+  beatsPerBar: number,
+  pps: number
 ) {
   const beatInterval = 60 / bpm
   const firstBeat = Math.floor(gameTime / beatInterval) * beatInterval
 
   ctx.save()
   for (let beat = firstBeat; beat < gameTime + 10; beat += beatInterval) {
-    const x = hitLineX + (beat - gameTime) * PIXELS_PER_SECOND
+    const x = hitLineX + (beat - gameTime) * pps
     if (x <= CLEF_AREA_WIDTH || x > width) continue
 
     const barBeat = Math.round(beat / beatInterval)
@@ -332,7 +111,7 @@ export function NoteHighway() {
     const ctx = canvas.getContext('2d')
     if (!ctx) return
 
-    const { songData, gameTime, noteStates, isWaiting, activeKeys, selectedSong, handSelection } =
+    const { songData, gameTime, noteStates, isWaiting, activeKeys, selectedSong, handSelection, speed } =
       useGameStore.getState()
     if (!songData) return
 
@@ -348,6 +127,7 @@ export function NoteHighway() {
     const bpm = selectedSong?.bpm ?? 100
     const keySig = songData.keySig ?? 0
     const timeSig = songData.timeSig ?? { numerator: 4, denominator: 4 }
+    const pps = PIXELS_PER_SECOND * speed
 
     // Layout: treble top 45%, bass bottom 45%, 10% gap
     const trebleZoneHeight = height * 0.42
@@ -377,7 +157,7 @@ export function NoteHighway() {
     const hitLineX = width * HIT_LINE_X_RATIO
 
     // Beat lines
-    drawBeatLines(ctx, bpm, gameTime, hitLineX, width, height, timeSig.numerator)
+    drawBeatLines(ctx, bpm, gameTime, hitLineX, width, height, timeSig.numerator, pps)
 
     // Staff lines
     drawStaffLines(ctx, CLEF_AREA_WIDTH - 5, width, trebleStaffBottomY, HALF_LINE_SPACE)
@@ -408,6 +188,7 @@ export function NoteHighway() {
     // Time signature (after clef + key sig area)
     const keySigSlots = keySig === 0 ? 0 : Math.min(Math.abs(keySig), 7)
     const timeSigX = keySigStartX + keySigSlots * 10 + 16
+    const noteCullLeft = timeSigX + HALF_LINE_SPACE * 3
 
     ctx.save()
     ctx.fillStyle = 'rgba(255,255,255,0.45)'
@@ -438,13 +219,13 @@ export function NoteHighway() {
     // Hit zone
     drawHitZone(ctx, hitLineX, height, isWaiting)
 
-    // --- Draw accompaniment notes (dimmer, only in "both" mode) ---
-    if (handSelection === 'both') {
+    // --- Draw accompaniment notes (dimmer) ---
+    if (songData.accompaniment.length > 0) {
       for (const note of songData.accompaniment) {
-        const x = hitLineX + (note.time - gameTime) * PIXELS_PER_SECOND
-        if (x < -30 || x > width + 50) continue
+        const x = hitLineX + (note.time - gameTime) * pps
+        if (x < noteCullLeft || x > width + 50) continue
 
-        const clef: Clef = selectClef(note.midi)
+        const clef: Clef = selectClefForHand(note.midi, handSelection, 'accompaniment')
         const staffBottom = clef === 'treble' ? trebleStaffBottomY : bassStaffBottomY
         const y = getStaffY(note.midi, clef, staffBottom, HALF_LINE_SPACE)
 
@@ -461,13 +242,13 @@ export function NoteHighway() {
       }
     }
 
-    // --- Draw melody notes (treble staff primarily) ---
+    // --- Draw melody notes ---
     for (const note of songData.melody) {
-      const x = hitLineX + (note.time - gameTime) * PIXELS_PER_SECOND
-      if (x < -30 || x > width + 50) continue
+      const x = hitLineX + (note.time - gameTime) * pps
+      if (x < noteCullLeft || x > width + 50) continue
 
       const state: NoteState = noteStates.get(note.id) ?? 'pending'
-      const clef: Clef = selectClef(note.midi)
+      const clef: Clef = selectClefForHand(note.midi, handSelection, 'melody')
       const staffBottom = clef === 'treble' ? trebleStaffBottomY : bassStaffBottomY
       const y = getStaffY(note.midi, clef, staffBottom, HALF_LINE_SPACE)
 

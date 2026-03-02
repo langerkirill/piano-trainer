@@ -9,6 +9,8 @@ import type {
   NoteState,
   SongResult,
   HandSelection,
+  InProgressSongs,
+  DisplayMode,
 } from '../types'
 import { getHitPoints, calculateAccuracy, calculateRank } from '../engine/scoring'
 
@@ -23,6 +25,9 @@ interface GameState {
   gameTime: number
   isWaiting: boolean
   handSelection: HandSelection
+  displayMode: DisplayMode
+  speed: number
+  accompVolume: number
 
   score: number
   combo: number
@@ -39,6 +44,7 @@ interface GameState {
   midiDeviceName: string | null
 
   bestScores: BestScores
+  inProgressSongs: InProgressSongs
 
   setPhase: (phase: GamePhase) => void
   selectSong: (song: SongMeta) => void
@@ -52,6 +58,11 @@ interface GameState {
   processMiss: (noteId: number) => void
   setMidiConnected: (connected: boolean, deviceName?: string) => void
   setHandSelection: (hand: HandSelection) => void
+  setDisplayMode: (mode: DisplayMode) => void
+  setSpeed: (speed: number) => void
+  setAccompVolume: (volume: number) => void
+  processWrongNote: () => void
+  toggleInProgress: (songId: string) => void
   finishSong: () => void
   resetGame: () => void
 }
@@ -73,6 +84,61 @@ function saveBestScores(scores: BestScores): void {
   }
 }
 
+function loadDisplayMode(): DisplayMode {
+  try {
+    const stored = localStorage.getItem('piano-trainer-display-mode')
+    return stored === 'sheet' ? 'sheet' : 'highway'
+  } catch {
+    return 'highway'
+  }
+}
+
+function saveDisplayMode(mode: DisplayMode): void {
+  try {
+    localStorage.setItem('piano-trainer-display-mode', mode)
+  } catch {
+    // localStorage unavailable
+  }
+}
+
+function loadAccompVolume(): number {
+  try {
+    const stored = localStorage.getItem('piano-trainer-accomp-volume')
+    if (stored !== null) {
+      const val = parseFloat(stored)
+      if (!isNaN(val)) return Math.max(0, Math.min(1, val))
+    }
+    return 0.35
+  } catch {
+    return 0.35
+  }
+}
+
+function saveAccompVolume(volume: number): void {
+  try {
+    localStorage.setItem('piano-trainer-accomp-volume', String(volume))
+  } catch {
+    // localStorage unavailable
+  }
+}
+
+function loadInProgressSongs(): InProgressSongs {
+  try {
+    const stored = localStorage.getItem('piano-trainer-in-progress')
+    return stored ? JSON.parse(stored) : {}
+  } catch {
+    return {}
+  }
+}
+
+function saveInProgressSongs(songs: InProgressSongs): void {
+  try {
+    localStorage.setItem('piano-trainer-in-progress', JSON.stringify(songs))
+  } catch {
+    // localStorage unavailable
+  }
+}
+
 const initialStats: HitStats = { perfect: 0, great: 0, good: 0, miss: 0 }
 
 export const useGameStore = create<GameState>((set, get) => ({
@@ -82,6 +148,9 @@ export const useGameStore = create<GameState>((set, get) => ({
   gameTime: 0,
   isWaiting: false,
   handSelection: 'both',
+  displayMode: loadDisplayMode(),
+  speed: 1,
+  accompVolume: loadAccompVolume(),
 
   score: 0,
   combo: 0,
@@ -98,6 +167,7 @@ export const useGameStore = create<GameState>((set, get) => ({
   midiDeviceName: null,
 
   bestScores: loadBestScores(),
+  inProgressSongs: loadInProgressSongs(),
 
   setPhase: (phase) => set({ phase }),
 
@@ -140,6 +210,11 @@ export const useGameStore = create<GameState>((set, get) => ({
     const noteStates = new Map(state.noteStates)
     noteStates.set(noteId, 'hit')
 
+    if (state.displayMode === 'sheet') {
+      set({ noteStates })
+      return
+    }
+
     const newCombo = grade === 'miss' ? 0 : state.combo + 1
     const points = getHitPoints(grade, state.combo)
 
@@ -162,6 +237,11 @@ export const useGameStore = create<GameState>((set, get) => ({
     const noteStates = new Map(state.noteStates)
     noteStates.set(noteId, 'missed')
 
+    if (state.displayMode === 'sheet') {
+      set({ noteStates })
+      return
+    }
+
     set({
       noteStates,
       combo: 0,
@@ -179,9 +259,48 @@ export const useGameStore = create<GameState>((set, get) => ({
 
   setHandSelection: (hand) => set({ handSelection: hand }),
 
+  setDisplayMode: (mode) => {
+    saveDisplayMode(mode)
+    set({ displayMode: mode })
+  },
+
+  setSpeed: (speed) => set({ speed: Math.max(0.25, Math.min(2, speed)) }),
+
+  setAccompVolume: (volume) => {
+    const clamped = Math.max(0, Math.min(1, volume))
+    saveAccompVolume(clamped)
+    set({ accompVolume: clamped })
+  },
+
+  processWrongNote: () => {
+    const state = get()
+    if (state.displayMode === 'sheet') return
+
+    const penalty = 50
+    set({
+      score: Math.max(0, state.score - penalty),
+      combo: 0,
+      lastGrade: 'miss',
+      lastGradeTime: performance.now(),
+    })
+  },
+
+  toggleInProgress: (songId) => {
+    const current = get().inProgressSongs
+    const { [songId]: existing, ...rest } = current
+    const updated: InProgressSongs = existing ? rest : { ...current, [songId]: true }
+    saveInProgressSongs(updated)
+    set({ inProgressSongs: updated })
+  },
+
   finishSong: () => {
     const state = get()
     if (!state.selectedSong) return
+
+    if (state.displayMode === 'sheet') {
+      set({ phase: 'menu', selectedSong: null, songData: null, gameTime: 0 })
+      return
+    }
 
     const accuracy = calculateAccuracy(state.stats)
     const rank: Rank = calculateRank(state.stats)
@@ -196,11 +315,13 @@ export const useGameStore = create<GameState>((set, get) => ({
       timestamp: Date.now(),
     }
 
-    const currentBest = state.bestScores[state.selectedSong.id]
+    const songId = state.selectedSong.id
+
+    const currentBest = state.bestScores[songId]
     const isNewBest = !currentBest || state.score > currentBest.score
 
     const newBestScores: BestScores = isNewBest
-      ? { ...state.bestScores, [state.selectedSong.id]: result }
+      ? { ...state.bestScores, [songId]: result }
       : state.bestScores
 
     if (isNewBest) {
@@ -217,6 +338,7 @@ export const useGameStore = create<GameState>((set, get) => ({
       songData: null,
       gameTime: 0,
       isWaiting: false,
+      speed: 1,
       score: 0,
       combo: 0,
       maxCombo: 0,

@@ -33,12 +33,16 @@ export function useGameLoop() {
         if (note.time >= gameTime && note.time < gameTime + lookAhead) {
           scheduledAccompaniment.current.add(note.id)
 
-          const delay = (note.time - gameTime) * 1000
+          const { speed } = store.getState()
+          const delay = ((note.time - gameTime) / speed) * 1000
           setTimeout(() => {
-            const { phase, isWaiting } = store.getState()
+            const { phase, isWaiting, speed: currentSpeed, accompVolume } = store.getState()
             if (phase === 'playing' && !isWaiting) {
-              audioEngine.noteOn(note.midi, 50)
-              setTimeout(() => audioEngine.noteOff(note.midi), note.duration * 1000)
+              const velocity = Math.round(80 * accompVolume)
+              if (velocity > 0) {
+                audioEngine.noteOn(note.midi, velocity)
+                setTimeout(() => audioEngine.noteOff(note.midi), (note.duration / currentSpeed) * 1000)
+              }
             }
           }, delay)
         }
@@ -48,19 +52,35 @@ export function useGameLoop() {
   )
 
   const processInput = useCallback((gameTime: number) => {
-    const { activeKeys, consumedKeys, noteStates, songData } = store.getState()
+    const { activeKeys, consumedKeys, noteStates, songData, displayMode } = store.getState()
     if (!songData || activeKeys.size === 0) return
+
+    const matchedKeys = new Set<number>()
 
     for (const note of songData.melody) {
       const state = noteStates.get(note.id)
       if (state !== 'pending') continue
 
-      const keyIsActive = activeKeys.has(note.midi) && !consumedKeys.has(note.midi)
-      if (isWithinHitWindow(note.time, gameTime) && keyIsActive) {
+      if (isWithinHitWindow(note.time, gameTime) && activeKeys.has(note.midi) && !consumedKeys.has(note.midi)) {
         const grade = checkHit(note.time, gameTime)
         store.getState().consumeKey(note.midi)
         store.getState().processHit(note.id, grade)
+        matchedKeys.add(note.midi)
         break
+      }
+
+      if (isWithinHitWindow(note.time, gameTime)) {
+        matchedKeys.add(note.midi)
+      }
+    }
+
+    if (displayMode === 'sheet') return
+
+    for (const key of activeKeys) {
+      if (consumedKeys.has(key)) continue
+      if (!matchedKeys.has(key)) {
+        store.getState().consumeKey(key)
+        store.getState().processWrongNote()
       }
     }
   }, [])
@@ -76,7 +96,8 @@ export function useGameLoop() {
         return
       }
 
-      const deltaTime = (timestamp - lastTimeRef.current) / 1000
+      const rawDelta = (timestamp - lastTimeRef.current) / 1000
+      const deltaTime = rawDelta * state.speed
       lastTimeRef.current = timestamp
 
       processInput(state.gameTime)
@@ -107,8 +128,8 @@ export function useGameLoop() {
         newGameTime = state.gameTime + deltaTime
       }
 
-      // Mark passed notes as missed
-      if (!waiting) {
+      // Mark passed notes as missed (highway mode only)
+      if (!waiting && state.displayMode !== 'sheet') {
         const { noteStates, songData: sd } = store.getState()
         if (sd) {
           for (const note of sd.melody) {

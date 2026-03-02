@@ -152,6 +152,23 @@ export function selectClef(midi: number): Clef {
   return midi >= 60 ? 'treble' : 'bass'
 }
 
+export type HandRole = 'melody' | 'accompaniment'
+
+export function selectClefForHand(
+  midi: number,
+  hand: 'left' | 'right' | 'both',
+  role: HandRole
+): Clef {
+  if (hand === 'both') return selectClef(midi)
+
+  if (role === 'melody') {
+    return hand === 'right' ? 'treble' : 'bass'
+  }
+
+  // Accompaniment: opposite staff from melody
+  return hand === 'right' ? 'bass' : 'treble'
+}
+
 const KEY_NAMES_SHARP = ['C', 'G', 'D', 'A', 'E', 'B', 'F#', 'C#'] as const
 const KEY_NAMES_FLAT = ['C', 'F', 'Bb', 'Eb', 'Ab', 'Db', 'Gb', 'Cb'] as const
 

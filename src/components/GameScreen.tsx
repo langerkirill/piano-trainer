@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback, useRef } from 'react'
 import { useGameStore } from '../store/gameStore'
 import { useGameLoop } from '../hooks/useGameLoop'
 import { NoteHighway } from './NoteHighway'
+import { SheetMusic } from './SheetMusic'
 import { PianoKeyboard } from './PianoKeyboard'
 import { getComboMultiplier, getGradeColor } from '../engine/scoring'
 
@@ -16,7 +17,11 @@ export function GameScreen() {
   const isWaiting = useGameStore((s) => s.isWaiting)
   const lastGrade = useGameStore((s) => s.lastGrade)
   const lastGradeTime = useGameStore((s) => s.lastGradeTime)
-  const { setPhase, resetGame } = useGameStore()
+  const speed = useGameStore((s) => s.speed)
+  const displayMode = useGameStore((s) => s.displayMode)
+  const handSelection = useGameStore((s) => s.handSelection)
+  const accompVolume = useGameStore((s) => s.accompVolume)
+  const { setPhase, resetGame, setSpeed, setAccompVolume } = useGameStore()
 
   const [countdown, setCountdown] = useState(3)
   const countdownRef = useRef<ReturnType<typeof setInterval> | null>(null)
@@ -97,38 +102,84 @@ export function GameScreen() {
         </div>
 
         <div className="flex items-center gap-6">
-          {/* Score */}
-          <div className="text-right">
-            <div className="text-xs text-white/40 uppercase tracking-wider">
-              Score
+          {displayMode === 'highway' && (
+            <>
+              {/* Score */}
+              <div className="text-right">
+                <div className="text-xs text-white/40 uppercase tracking-wider">
+                  Score
+                </div>
+                <div className="text-xl font-bold text-accent-gold text-glow-gold">
+                  {score.toLocaleString()}
+                </div>
+              </div>
+
+              {/* Combo */}
+              <div className="text-right">
+                <div className="text-xs text-white/40 uppercase tracking-wider">
+                  Combo
+                </div>
+                <div className="text-xl font-bold text-accent-cyan">
+                  {combo}
+                  {multiplier > 1 && (
+                    <span className="text-sm text-accent-emerald ml-1">
+                      x{multiplier}
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              {/* Stats */}
+              <div className="flex gap-3 text-xs">
+                <span className="text-accent-gold">{stats.perfect}P</span>
+                <span className="text-accent-emerald">{stats.great}Gr</span>
+                <span className="text-blue-400">{stats.good}Go</span>
+                <span className="text-red-400">{stats.miss}M</span>
+              </div>
+            </>
+          )}
+
+          {displayMode === 'sheet' && (
+            <div className="text-xs text-white/30 uppercase tracking-wider">
+              Practice Mode
             </div>
-            <div className="text-xl font-bold text-accent-gold text-glow-gold">
-              {score.toLocaleString()}
-            </div>
+          )}
+
+          {/* Speed */}
+          <div className="flex items-center gap-2">
+            <span className="text-xs text-white/40">Speed</span>
+            <input
+              type="range"
+              min="0.25"
+              max="2"
+              step="0.25"
+              value={speed}
+              onChange={(e) => setSpeed(parseFloat(e.target.value))}
+              className="w-20 h-1 accent-accent-cyan cursor-pointer"
+            />
+            <span className="text-xs text-white/60 w-8">{speed}x</span>
           </div>
 
-          {/* Combo */}
-          <div className="text-right">
-            <div className="text-xs text-white/40 uppercase tracking-wider">
-              Combo
+          {/* Accompaniment volume (single-hand modes only) */}
+          {handSelection !== 'both' && (
+            <div className="flex items-center gap-2">
+              <span className="text-xs text-white/40">
+                {handSelection === 'right' ? 'LH' : 'RH'}
+              </span>
+              <input
+                type="range"
+                min="0"
+                max="1"
+                step="0.05"
+                value={accompVolume}
+                onChange={(e) => setAccompVolume(parseFloat(e.target.value))}
+                className="w-16 h-1 accent-purple-400 cursor-pointer"
+              />
+              <span className="text-xs text-white/60 w-8">
+                {Math.round(accompVolume * 100)}%
+              </span>
             </div>
-            <div className="text-xl font-bold text-accent-cyan">
-              {combo}
-              {multiplier > 1 && (
-                <span className="text-sm text-accent-emerald ml-1">
-                  x{multiplier}
-                </span>
-              )}
-            </div>
-          </div>
-
-          {/* Stats */}
-          <div className="flex gap-3 text-xs">
-            <span className="text-accent-gold">{stats.perfect}P</span>
-            <span className="text-accent-emerald">{stats.great}Gr</span>
-            <span className="text-blue-400">{stats.good}Go</span>
-            <span className="text-red-400">{stats.miss}M</span>
-          </div>
+          )}
 
           {phase === 'playing' && (
             <button
@@ -149,12 +200,12 @@ export function GameScreen() {
         />
       </div>
 
-      {/* Note Highway */}
+      {/* Note display */}
       <div className="flex-1 relative">
-        <NoteHighway />
+        {displayMode === 'highway' ? <NoteHighway /> : <SheetMusic />}
 
-        {/* Grade popup */}
-        {showGrade && lastGrade && (
+        {/* Grade popup (highway only) */}
+        {displayMode === 'highway' && showGrade && lastGrade && (
           <div
             className="absolute top-1/2 left-[15%] -translate-x-1/2 -translate-y-1/2 text-3xl font-black uppercase pointer-events-none animate-pulse"
             style={{ color: getGradeColor(lastGrade) }}

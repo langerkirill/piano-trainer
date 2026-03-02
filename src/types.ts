@@ -21,6 +21,8 @@ export type Difficulty = 'easy' | 'medium' | 'hard'
 
 export type HandSelection = 'left' | 'right' | 'both'
 
+export type DisplayMode = 'highway' | 'sheet'
+
 export interface SongMeta {
   readonly id: string
   readonly title: string
@@ -52,6 +54,10 @@ export interface SongResult {
   readonly maxCombo: number
   readonly stats: HitStats
   readonly timestamp: number
+}
+
+export interface InProgressSongs {
+  readonly [songId: string]: true
 }
 
 export type NoteState = 'pending' | 'hit' | 'missed'
